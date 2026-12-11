@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Profithub Manual Trader</title>
+<style>
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+  body { margin:0; background:#0b1020; color:#fff; }
+  header { padding:18px; background:#121a33; display:flex; justify-content:space-between; align-items:center; }
+  h1 { margin:0; font-size:24px; }
+  .logo span { color:#00d084; }
+  button, select, input { border:0; border-radius:10px; padding:13px; font-size:16px; }
+  .login { background:#00d084; color:#04150d; font-weight:bold; }
+  main { max-width:850px; margin:auto; padding:18px; }
+  .card { background:#151e38; border-radius:16px; padding:18px; margin-bottom:16px; }
+  label { display:block; margin:12px 0 6px; color:#cbd5e1; }
+  select, input { width:100%; background:#0b1020; color:white; border:1px solid #334155; }
+  .price { font-size:34px; font-weight:bold; text-align:center; margin:14px 0; }
+  .digit { text-align:center; color:#cbd5e1; }
+  .digit b { color:#00d084; font-size:24px; }
+  .digits { display:grid; grid-template-columns:repeat(5,1fr); gap:9px; margin-top:15px; }
+  .digit-box { background:#0b1020; border:1px solid #334155; border-radius:12px; padding:12px 4px; text-align:center; }
+  .digit-box strong { display:block; font-size:21px; }
+  .digit-box small { color:#94a3b8; }
+  .digit-box.good { border-color:#00d084; box-shadow:0 0 12px rgba(0,208,132,.35); }
+  .trade-buttons { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px; }
+  .over, .under { color:white; font-weight:bold; font-size:19px; opacity:.45; }
+  .over { background:#16a34a; }
+  .under { background:#dc2626; }
+  .active-signal { opacity:1; outline:3px solid #facc15; box-shadow:0 0 22px rgba(250,204,21,.65); }
+  #status { text-align:center; color:#facc15; min-height:22px; }
+  .note { color:#94a3b8; font-size:14px; line-height:1.5; }
+</style>
+</head>
+<body>
+<header>
+  <h1 class="logo">Profit<span>hub</span></h1>
+  <button class="login" onclick="alert('Deriv login tutaiunganisha hatua inayofuata.')">Login with Deriv</button>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Manual Trader</h2>
+    <p id="status">Connecting to Deriv...</p>
+
+    <label>Market</label>
+    <select id="symbol">
+      <option value="R_10">Volatility 10 Index</option>
+      <option value="R_25">Volatility 25 Index</option>
+      <option value="R_50">Volatility 50 Index</option>
+      <option value="R_75">Volatility 75 Index</option>
+      <option value="R_100" selected>Volatility 100 Index</option>
+      <option value="1HZ10V">Volatility 10 (1s) Index</option>
+      <option value="1HZ25V">Volatility 25 (1s) Index</option>
+      <option value="1HZ50V">Volatility 50 (1s) Index</option>
+      <option value="1HZ75V">Volatility 75 (1s) Index</option>
+      <option value="1HZ100V">Volatility 100 (1s) Index</option>
+    </select>
+
+    <div class="price" id="price">---</div>
+    <div class="digit">Last digit: <b id="lastDigit">-</b></div>
+    <div class="digits" id="digits"></div>
+
+    <label>Stake (USD)</label>
+    <input id="stake" type="number" value="1" min="0.35" step="0.01">
+
+    <label>Ticks</label>
+    <input id="ticks" type="number" value="1" min="1" max="10">
+
+    <div class="trade-buttons">
+      <button id="overBtn" class="over">OVER 2</button>
+      <button id="underBtn" class="under">UNDER 7</button>
+    </div>
+
+    <p class="note">
+      OVER 2 signal: digits 0, 1 and 2 are each below 10.5%.<br>
+      UNDER 7 signal: digits 7, 8 and 9 are each below 10.5%.<br>
+      Percentages use the latest 100 ticks.
+    </p>
+  </section>
+</main>
+
+<script>
+const appId = 1089;
+const ws = new WebSocket("wss://ws.derivws.com/websockets/v3?app_id=" + appId);
+const symbolSelect = document.getElementById("symbol");
+const priceEl = document.getElementById("price");
+const lastDigitEl = document.getElementById("lastDigit");
+const digitsEl = document.getElementById("digits");
+const statusEl = document.getElementById("status");
+const overBtn = document.getElementById("overBtn");
+const underBtn = document.getElementById("underBtn");
+
+let pipSizes = {};
+let digitHistory = [];
+let currentSymbol = symbolSelect.value;
+
+for (let i = 0; i <= 9; i++) {
+  digitsEl.innerHTML += `
+    <div class="digit-box" id="digit-${i}">
+      <strong>${i}</strong>
+      <small>0.0%</small>
+    </div>`;
+}
+
+function decimalsFor(symbol) {
+  const pip = pipSizes[symbol] || 0.01;
+  return Math.max(0, Math.round(-Math.log10(pip)));
+}
+
+function digitFromPrice(price, symbol) {
+  const text = Number(price).toFixed(decimalsFor(symbol));
+  return Number(text[text.length - 1]);
+}
+
+function updateDisplay(price) {
+  const decimals = decimalsFor(currentSymbol);
+  const digit = digitFromPrice(price, currentSymbol);
+
+  priceEl.textContent = Number(price).toFixed(decimals);
+  lastDigitEl.textContent = digit;
+
+  const counts = Array(10).fill(0);
+  digitHistory.forEach(d => counts[d]++);
+  const total = digitHistory.length || 1;
+  const percentages = counts.map(c => c / total * 100);
+
+  percentages.forEach((pct, i) => {
+    const box = document.getElementById("digit-" + i);
+    box.querySelector("small").textContent = pct.toFixed(1) + "%";
+    box.classList.toggle("good", pct < 10.5);
+  });
+
+  const overSignal = [0,1,2].every(i => percentages[i] < 10.5);
+  const underSignal = [7,8,9].every(i => percentages[i] < 10.5);
+
+  overBtn.classList.toggle("active-signal", overSignal);
+  underBtn.classList.toggle("active-signal", underSignal);
+  overBtn.textContent = overSignal ? "OVER 2 • SIGNAL" : "OVER 2";
+  underBtn.textContent = underSignal ? "UNDER 7 • SIGNAL" : "UNDER 7";
+}
+
+function loadSymbol() {
+  currentSymbol = symbolSelect.value;
+  digitHistory = [];
+  statusEl.textContent = "Loading latest 100 ticks...";
+
+  ws.send(JSON.stringify({ forget_all: "ticks" }));
+  ws.send(JSON.stringify({
+    ticks_history: currentSymbol,
+    count: 100,
+    end: "latest",
+    style: "ticks",
+    subscribe: 1
+  }));
+}
+
+ws.onopen = () => {
+  statusEl.textContent = "Connected. Loading markets...";
+  ws.send(JSON.stringify({ active_symbols: "brief", product_type: "basic" }));
+};
+
+ws.onmessage = event => {
+  const data = JSON.parse(event.data);
+
+  if (data.error) {
+    statusEl.textContent = data.error.message;
+    return;
+  }
+
+  if (data.msg_type === "active_symbols") {
+    data.active_symbols.forEach(item => {
+      pipSizes[item.symbol] = item.pip;
+    });
+    loadSymbol();
+  }
+
+  if (data.msg_type === "history") {
+    digitHistory = data.history.prices.map(price =>
+      digitFromPrice(price, currentSymbol)
+    );
+    const lastPrice = data.history.prices[data.history.prices.length - 1];
+    updateDisplay(lastPrice);
+    statusEl.textContent = "Live market connected";
+  }
+
+  if (data.msg_type === "tick" && data.tick.symbol === currentSymbol) {
+    const digit = digitFromPrice(data.tick.quote, currentSymbol);
+    digitHistory.push(digit);
+    if (digitHistory.length > 100) digitHistory.shift();
+    updateDisplay(data.tick.quote);
+  }
+};
+
+ws.onerror = () => statusEl.textContent = "Connection error. Refresh the page.";
+symbolSelect.addEventListener("change", loadSymbol);
+
+overBtn.onclick = () => alert("Login with Deriv kwanza kabla ya kuweka trade.");
+underBtn.onclick = () => alert("Login with Deriv kwanza kabla ya kuweka trade.");
+</script>
+</body>
+</html>
